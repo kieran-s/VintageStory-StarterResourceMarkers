@@ -43,7 +43,7 @@ public class WaypointService(ICoreServerAPI api, WorldDataStoreService worldData
             Position = new Vec3d(position.X, position.Y, position.Z),
             Title = title,
             Icon = icon,
-            Color = color,
+            Color = color | (255 << 24),
             Pinned = pinned,
             OwningPlayerUid = player.PlayerUID,
             Guid = Guid.NewGuid().ToString()
