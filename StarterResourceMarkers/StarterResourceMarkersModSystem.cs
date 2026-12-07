@@ -50,7 +50,33 @@ public class StarterResourceMarkersModSystem : ModSystem
         // Chat command hooks
         api.ChatCommands
             .Create("srm")
-            .WithDescription("Starter Resource Markers Administration")
+            .WithDescription("Starter Resource Markers")
+            .RequiresPrivilege(Privilege.chat)
+            .BeginSubCommand("status")
+                .WithDescription("Check the status of the scan")
+                .RequiresPrivilege(Privilege.chat)
+                .HandleWith(args =>
+            {
+                if (_runnerService == null)
+                {
+                    return TextCommandResult.Error("Mod is not ready");
+                }
+
+                if (_runnerService.Running == true)
+                {
+                    int chunks = _runnerService.ChunksScanned;
+                    return TextCommandResult.Success($"Scan is still in progress, {chunks} scanned.");
+                }
+
+                var data = _worldDataStoreService.Fetch();
+                if (data.Searched == true)
+                {
+                    return TextCommandResult.Success("Scan has finished");
+                }
+
+                return TextCommandResult.Success("Scan has not finished and is not running. Unsure what is happening.");
+            })
+                .EndSubCommand()
             .BeginSubCommand("waypoints")
                 .WithDescription("Recreate the waypoints on your map (May result in duplicates)")
                 .RequiresPrivilege(Privilege.chat)

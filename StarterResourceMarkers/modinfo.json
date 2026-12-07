@@ -7,7 +7,7 @@
         "Keio"
     ],
     "description": "Marks a limited number of surface resources around the spawn location for easier game start.",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "dependencies": {
         "game": "1.22.0"
     },

@@ -3,6 +3,8 @@ using System.Linq;
 using Newtonsoft.Json;
 using StarterResourceMarkers.Data;
 using StarterResourceMarkers.Utilities;
+using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.API.Server;
 
 namespace StarterResourceMarkers.Services;
@@ -10,6 +12,7 @@ namespace StarterResourceMarkers.Services;
 public class RunnerService (ICoreServerAPI api)
 {
     public bool Running = false;
+    public int ChunksScanned = 0;
     
     public void Run(
             ChunkCollectorService collectorService,
@@ -70,52 +73,89 @@ public class RunnerService (ICoreServerAPI api)
                 return;
             }
 
-            var coords = chunkList.Dequeue();
-            
-            inspectorService.Peek(coords, targetResources, returnedItems =>
+            var nextCoords = chunkList.Dequeue();
+
+            void DoPeek(ChunkCoordinates coords, int tries = 0)
             {
+                bool pending = true;
                 
-                api.Event.EnqueueMainThreadTask(() =>
+                // Delay timeout check
+                long timeoutId = api.Event.RegisterCallback(_ =>
+                {
+                    if (!pending) return;
+                    pending = false;
+
+                    LoggerUtility.Error($"Took 30 seconds on a chunk, possible hitch/error. Chunk {coords.X}/{coords.Z}");
+                    
+                    if (tries < 2)
                     {
-                        foreach (var item in returnedItems)
+                        tries++;
+                        LoggerUtility.Log($"Retrying stalled chunk... Attempt #{tries+1}");
+                        DoPeek(coords, tries);
+                    }
+                    else
+                    {
+                        api.SendMessageToGroup(
+                            GlobalConstants.GeneralChatGroup,
+                            $"Starter Resource Markers: Chunk scan stalled and was unable to be restarted. Use /SRM RESCAN to restart manually or reload the server.",
+                            EnumChatType.Notification
+                        );
+                        Running = false;
+                    }
+                }, 30000);
+                
+                // Run the peek
+                inspectorService.Peek(coords, targetResources, returnedItems =>
+                {
+                    
+                    api.Event.EnqueueMainThreadTask(() =>
                         {
-                            if (!requestedItemsRemaining.ContainsKey(item)) continue;
-
-                            if (!foundItems.TryGetValue(item, out var coordinateList))
-                            {
-                                coordinateList = new List<ChunkCoordinates>();
-                                foundItems.Add(item, coordinateList);
-                            }
+                            if (!pending) return;
+                            pending = false;
+                            api.Event.UnregisterCallback(timeoutId);
                             
-                            coordinateList.Add(coords);
-
-                            requestedItemsRemaining[item]--;
-                            
-                            LoggerUtility.Log($"Found {item} in chunk {coords.X}/{coords.Z}. {requestedItemsRemaining[item]} left.");
-
-                            if (requestedItemsRemaining[item] <= 0)
+                            foreach (var item in returnedItems)
                             {
-                                requestedItemsRemaining.Remove(item);
+                                if (!requestedItemsRemaining.ContainsKey(item)) continue;
 
-                                var finishedItems = targetResources
-                                    .Where(entry => entry.Value == item)
-                                    .Select(entry => entry.Key)
-                                    .ToList();
-
-                                foreach (var id in finishedItems)
+                                if (!foundItems.TryGetValue(item, out var coordinateList))
                                 {
-                                    targetResources.Remove(id);
+                                    coordinateList = new List<ChunkCoordinates>();
+                                    foundItems.Add(item, coordinateList);
                                 }
+                                
+                                coordinateList.Add(coords);
 
-                                LoggerUtility.Log($"Finished searching for {item}");
+                                requestedItemsRemaining[item]--;
+                                
+                                LoggerUtility.Log($"Found {item} in chunk {coords.X}/{coords.Z}. {requestedItemsRemaining[item]} of {item} left.");
+
+                                if (requestedItemsRemaining[item] <= 0)
+                                {
+                                    requestedItemsRemaining.Remove(item);
+
+                                    var finishedItems = targetResources
+                                        .Where(entry => entry.Value == item)
+                                        .Select(entry => entry.Key)
+                                        .ToList();
+
+                                    foreach (var id in finishedItems)
+                                    {
+                                        targetResources.Remove(id);
+                                    }
+
+                                    LoggerUtility.Log($"Finished searching for {item}");
+                                }
                             }
-                        }
-                        
-                        PeekNextChunk();
-                    },
-                        "SRM-Search"
-                    );
-            });
+
+                            ChunksScanned++;
+                            PeekNextChunk();
+                        },
+                            "SRM-Search"
+                        );
+                });
+            }
+            DoPeek(nextCoords);
         }
 
         PeekNextChunk();
