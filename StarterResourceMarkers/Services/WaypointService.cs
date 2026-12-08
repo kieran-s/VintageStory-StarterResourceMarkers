@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using StarterResourceMarkers.Data;
 using StarterResourceMarkers.Utilities;
@@ -54,7 +55,7 @@ public class WaypointService(ICoreServerAPI api, WorldDataStoreService worldData
         return true;
     }
 
-    public void CreateResourceWaypoints(IServerPlayer player)
+    public void CreateResourceWaypoints(IServerPlayer player, ModConfig config)
     {
         var worldData = worldDataService.Fetch();
         var playerData = playerDataService.Fetch(player);
@@ -65,12 +66,65 @@ public class WaypointService(ICoreServerAPI api, WorldDataStoreService worldData
         var defaults = ResourceMarkers.All;
 
         int placed = 0;
+        bool failed = false;
+        
+        // What we should be searching for
+        var requestedItems = new Dictionary<ResourceGroupsEnum, int>
+        {
+            { ResourceGroupsEnum.Clay, config.ResourceClay},
+            { ResourceGroupsEnum.ClayRed, config.ResourceClayRed},
+            { ResourceGroupsEnum.ClayBlue, config.ResourceClayBlue},
+            { ResourceGroupsEnum.Peat, config.ResourcePeat},
+            { ResourceGroupsEnum.Copper, config.ResourceCopper},
+            { ResourceGroupsEnum.Tin, config.ResourceTin}
+        };
+        requestedItems = requestedItems.Where(i => i.Value > 0).ToDictionary();
+        if (config.GroupClayTypes)
+        {
+            requestedItems.Remove(ResourceGroupsEnum.ClayBlue);
+            requestedItems.Remove(ResourceGroupsEnum.ClayRed);
+        }
+        else
+        {
+            requestedItems.Remove(ResourceGroupsEnum.Clay);
+        }
+        
+        // What was found
+        var foundItems = worldData.Resources;
 
+        // Our output
+        var messageComponents = new List<string>();
+        var notFoundItems = new List<string>();
+        
+        foreach (var req in requestedItems)
+        {
+            if (!foundItems.TryGetValue(req.Key, out var locations))
+            {
+                notFoundItems.Add($"{req.Key}");
+                continue;
+            }
+
+            int found = locations.Count;
+            messageComponents.Add($"{found}/{req.Value} {req.Key}");
+        }
+
+        var message = "Located: ";
+        if (messageComponents.Count > 0)
+        {
+            message += string.Join(", ", messageComponents) + ".";
+        }
+
+        if (notFoundItems.Count > 0)
+        {
+            message += " Not found near spawn: " + string.Join(", ", notFoundItems) + ".";
+        }
+        
+        // Place the markers
         foreach (var (resource, locations) in worldData.Resources)
         {
             if (!defaults.TryGetValue(resource, out var markerDetails))
             {
-                LoggerUtility.Log($"No Marker values for {resource}");
+                LoggerUtility.Warn($"No Marker values for {resource}");
                 continue;
             }
             
@@ -78,39 +132,53 @@ public class WaypointService(ICoreServerAPI api, WorldDataStoreService worldData
             {
                 var pos = ChunkUtilities.GetChunkCentreCoordinates(coords, GlobalConstants.ChunkSize);
                 var pos3D = new Vec3d(
-                        pos.X,
-                        0,
-                        pos.Z
-                    );
+                    pos.X,
+                    0,
+                    pos.Z
+                );
 
-                CreateWaypoint(
+                var status = CreateWaypoint(
                     player,
                     pos3D,
                     markerDetails.Title,
                     markerDetails.Icon,
                     markerDetails.Color
                 );
-                placed++;
+                if (status)
+                {
+                    placed++;
+                }
             }
         }
-        
-        playerDataService.Store(player, new PlayerDataStore
+
+        if (!failed)
         {
-            WaypointsPlaced = true
-        });
+            playerDataService.Store(player, new PlayerDataStore
+            {
+                WaypointsPlaced = true
+            });
         
-        player.SendMessage(
+            player.SendMessage(
                 GlobalConstants.GeneralChatGroup,
-                $"Starting Resources: {placed} waypoints placed.",
+                $"Starting Resources: {placed} markers placed. {message}",
                 EnumChatType.Notification
             );
+        }
+        else
+        {
+            player.SendMessage(
+                GlobalConstants.GeneralChatGroup,
+                $"Unable to place waypoints. Use /SRM WAYPOINTS to retry.",
+                EnumChatType.Notification
+            );
+        }
     }
 
-    public void CreateForAllOnlinePlayers()
+    public void CreateForAllOnlinePlayers(ModConfig config)
     {
         foreach (var player in api.World.AllOnlinePlayers.OfType<IServerPlayer>())
         {
-            CreateResourceWaypoints(player);
+            CreateResourceWaypoints(player, config);
         }
     }
 }

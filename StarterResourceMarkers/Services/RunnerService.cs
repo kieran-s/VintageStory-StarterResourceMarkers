@@ -9,20 +9,21 @@ using Vintagestory.API.Server;
 
 namespace StarterResourceMarkers.Services;
 
-public class RunnerService (ICoreServerAPI api)
+public class RunnerService (
+        ICoreServerAPI api,
+        ChunkCollectorService collectorService,
+        ChunkInspectorService inspectorService,
+        ResourceGoalCompilationService resourceGoalCompilationService,
+        WorldDataStoreService worldDataStoreService,
+        WaypointService waypointService
+    )
 {
     public bool Running = false;
     public int ChunksScanned = 0;
+    public int TotalChunks = 0;
     
-    public void Run(
-            ChunkCollectorService collectorService,
-            ChunkInspectorService inspectorService,
-            ResourceGoalCompilationService resourceGoalCompilationService,
-            WorldDataStoreService worldDataStoreService,
-            WaypointService waypointService
-        )
+    public void Run(ModConfig config)
     {
-        // Load User Config
         
         // Load Stored Data
         var worldDataStore = worldDataStoreService.Fetch();
@@ -37,17 +38,52 @@ public class RunnerService (ICoreServerAPI api)
         // Build Search Goals Dict
         var requestedItemsRemaining = new Dictionary<ResourceGroupsEnum, int>
         {
-            // Hardcoded for now, later will be based on user config
-            { ResourceGroupsEnum.Clay, 1},
-            { ResourceGroupsEnum.Copper, 2 }
+            { ResourceGroupsEnum.Clay, config.ResourceClay},
+            { ResourceGroupsEnum.ClayRed, config.ResourceClayRed},
+            { ResourceGroupsEnum.ClayBlue, config.ResourceClayBlue},
+            { ResourceGroupsEnum.Peat, config.ResourcePeat},
+            { ResourceGroupsEnum.Copper, config.ResourceCopper},
+            { ResourceGroupsEnum.Tin, config.ResourceTin}
         };
+        requestedItemsRemaining = requestedItemsRemaining.Where(i => i.Value > 0).ToDictionary();
+        if (config.GroupClayTypes)
+        {
+            requestedItemsRemaining.Remove(ResourceGroupsEnum.ClayBlue);
+            requestedItemsRemaining.Remove(ResourceGroupsEnum.ClayRed);
+        }
+        else
+        {
+            requestedItemsRemaining.Remove(ResourceGroupsEnum.Clay);
+        }
+
+        if (requestedItemsRemaining.Count == 0)
+        {
+            LoggerUtility.Warn("No items compiled for searching.");
+            api.SendMessageToGroup(
+                GlobalConstants.GeneralChatGroup,
+                $"Starter Resource Markers: No items have been configured for searching. No markers will be placed.",
+                EnumChatType.Notification
+            );
+            return;
+        }
+        
+        LoggerUtility.Debug(
+            $"Queued for Searching: {
+                string.Join(
+                    ", ", 
+                    requestedItemsRemaining.Select(i => $"{i.Key}: {i.Value}")
+                    )
+            }");
         
         // Prepare variables
         var foundItems = new Dictionary<ResourceGroupsEnum, List<ChunkCoordinates>>();
         var targetResources = resourceGoalCompilationService.RequestedBlockIds(requestedItemsRemaining.Keys);
         
         // Generate list of chunks to search
-        var chunkList = collectorService.GenerateList(20);
+        var chunkList = collectorService.GenerateList(config.SearchRadius);
+
+        ChunksScanned = 0;
+        TotalChunks = chunkList.Count;
         
         LoggerUtility.Log($"{chunkList.Count} Chunks collected for searching");
         LoggerUtility.Log($"{targetResources.Count} Target resources");
@@ -61,7 +97,7 @@ public class RunnerService (ICoreServerAPI api)
             {
                 Running = false;
                 LoggerUtility.Log("Search Complete");
-                LoggerUtility.Log($"Found: {JsonConvert.SerializeObject(foundItems).Replace('{','[').Replace('}',']')}");
+                LoggerUtility.Debug($"Found: {JsonConvert.SerializeObject(foundItems).Replace('{','[').Replace('}',']')}");
                 worldDataStoreService.Store(
                         new WorldDataStore
                         {
@@ -69,11 +105,13 @@ public class RunnerService (ICoreServerAPI api)
                             Resources = foundItems
                         }
                     );
-                waypointService.CreateForAllOnlinePlayers();
+                waypointService.CreateForAllOnlinePlayers(config);
                 return;
             }
 
             var nextCoords = chunkList.Dequeue();
+            
+            LoggerUtility.Debug($"Scanning Chunk {nextCoords.X}/{nextCoords.Z}");
 
             void DoPeek(ChunkCoordinates coords, int tries = 0)
             {
@@ -114,6 +152,8 @@ public class RunnerService (ICoreServerAPI api)
                             pending = false;
                             api.Event.UnregisterCallback(timeoutId);
                             
+                            LoggerUtility.Debug("Scan Complete on Chunk");
+                            
                             foreach (var item in returnedItems)
                             {
                                 if (!requestedItemsRemaining.ContainsKey(item)) continue;
@@ -144,11 +184,21 @@ public class RunnerService (ICoreServerAPI api)
                                         targetResources.Remove(id);
                                     }
 
-                                    LoggerUtility.Log($"Finished searching for {item}");
+                                    LoggerUtility.Log($"Found all requested {item}");
                                 }
                             }
 
                             ChunksScanned++;
+
+                            if (ChunksScanned % 100 == 0 && config.VerboseMessages)
+                            {
+                                api.SendMessageToGroup(
+                                    GlobalConstants.GeneralChatGroup,
+                                    $"SRM: Scanned {ChunksScanned} chunks... {TotalChunks - ChunksScanned} to go...",
+                                    EnumChatType.Notification
+                                );
+                            }
+                            
                             PeekNextChunk();
                         },
                             "SRM-Search"

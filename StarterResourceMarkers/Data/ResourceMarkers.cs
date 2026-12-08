@@ -16,7 +16,7 @@ public static class ResourceMarkers
         new Dictionary<ResourceGroupsEnum, ResourceMarkerType>
         {
             {
-                ResourceGroupsEnum.Clay, new("Clay Nearby", "vessel", ColorUtil.Hex2Int("#D2AD7B"))
+                ResourceGroupsEnum.Clay, new("Clay Nearby", "vessel", ColorUtil.Hex2Int("#B88452"))
             },
             {
                 ResourceGroupsEnum.ClayRed, new("Red Clay Nearby", "vessel", ColorUtil.Hex2Int("#C44E3B"))
@@ -28,10 +28,10 @@ public static class ResourceMarkers
                 ResourceGroupsEnum.Peat, new("Peat Nearby", "rocks", ColorUtil.Hex2Int("#805638"))
             },
             {
-                ResourceGroupsEnum.Copper, new("Copper Nearby", "rocks", ColorUtil.Hex2Int("#B87333"))
+                ResourceGroupsEnum.Copper, new("Copper Nearby", "pick", ColorUtil.Hex2Int("#B87333"))
             },
             {
-                ResourceGroupsEnum.Tin, new("Tin Nearby", "rocks", ColorUtil.Hex2Int("#B8C4CC"))
+                ResourceGroupsEnum.Tin, new("Tin Nearby", "pick", ColorUtil.Hex2Int("#B8C4CC"))
             }
         };
 }

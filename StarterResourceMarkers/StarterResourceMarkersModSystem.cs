@@ -15,8 +15,10 @@ public class StarterResourceMarkersModSystem : ModSystem
     
     // Data
     private WorldInfo _worldInfo;
+    private ModConfig _config;
     
     // Services
+    private ModConfigService _configService = null!;
     private RunnerService _runnerService = null!;
     private ChunkCollectorService _chunkCollectorService = null!;
     private ChunkInspectorService _chunkInspectorService = null!;
@@ -33,12 +35,17 @@ public class StarterResourceMarkersModSystem : ModSystem
     public override void StartServerSide(ICoreServerAPI api)
     {
         _vsapi = api;
+        LoggerUtility.Initialize(api.Logger);
+        
+        // Config
+        _configService = new ModConfigService(_vsapi);
+        _config = _configService.Load();
+        LoggerUtility.SetDebugMode(_config.DebugMode);
         
         // Build Services
         _worldDataStoreService = new WorldDataStoreService(_vsapi);
         _playerDataStoreService = new PlayerDataStoreService(_vsapi);
         _waypointService = new WaypointService(_vsapi, _worldDataStoreService, _playerDataStoreService);
-        LoggerUtility.Initialize(api.Logger);
         
         // Event Hooks
         api.Event.PlayerNowPlaying +=  OnPlayerJoin;
@@ -65,7 +72,8 @@ public class StarterResourceMarkersModSystem : ModSystem
                 if (_runnerService.Running == true)
                 {
                     int chunks = _runnerService.ChunksScanned;
-                    return TextCommandResult.Success($"Scan is still in progress, {chunks} scanned.");
+                    int total = _runnerService.TotalChunks;
+                    return TextCommandResult.Success($"Scan is still in progress, {chunks} scanned of {total}.");
                 }
 
                 var data = _worldDataStoreService.Fetch();
@@ -99,9 +107,9 @@ public class StarterResourceMarkersModSystem : ModSystem
                 }
                 
                 _playerDataStoreService.Reset(player);
-                _waypointService.CreateResourceWaypoints(player);
-
-                return TextCommandResult.Success("Waypoints recreated.");
+                _waypointService.CreateResourceWaypoints(player, _config);
+                
+                return TextCommandResult.Success("Finished attempting to place waypoints.");
             })
                 .EndSubCommand()
             .BeginSubCommand("rescan")
@@ -120,14 +128,9 @@ public class StarterResourceMarkersModSystem : ModSystem
                 }
                 
                 _worldDataStoreService.Reset();
+                _config = _configService.Load();
 
-                _runnerService.Run(
-                    _chunkCollectorService, 
-                    _chunkInspectorService,
-                    _resourceGoalCompilationService, 
-                    _worldDataStoreService,
-                    _waypointService
-                    );
+                _runnerService.Run(_config);
                 
                 return TextCommandResult.Success("Initiating Rescan");
             })
@@ -155,21 +158,22 @@ public class StarterResourceMarkersModSystem : ModSystem
         _chunkCollectorService = new ChunkCollectorService(_worldInfo);
         _chunkInspectorService = new ChunkInspectorService(_vsapi, _worldInfo);
         _resourceGoalCompilationService = new ResourceGoalCompilationService(_vsapi);
-        _runnerService = new RunnerService(_vsapi);
+        _runnerService = new RunnerService(
+                _vsapi,
+                _chunkCollectorService, 
+                _chunkInspectorService, 
+                _resourceGoalCompilationService,
+                _worldDataStoreService,
+                _waypointService
+            );
         
         // Run services
-        _runnerService.Run(
-            _chunkCollectorService, 
-            _chunkInspectorService, 
-            _resourceGoalCompilationService,
-            _worldDataStoreService,
-            _waypointService
-            );
+        _runnerService.Run(_config);
     }
 
     private void OnPlayerJoin(IServerPlayer player)
     {
-        _waypointService.CreateResourceWaypoints(player);
+        _waypointService.CreateResourceWaypoints(player, _config);
     }
     
     public override void Dispose()
